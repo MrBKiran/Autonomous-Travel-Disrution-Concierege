@@ -1,6 +1,7 @@
 """Real provider adapters against mocked HTTP. No network or accounts needed."""
 
 import json
+import ssl
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -9,12 +10,13 @@ import pytest
 
 from concierge.advisor import ClaudeAdvisor
 from concierge.app import build
+from conftest import DEMO
 from concierge.demo import demo_trip, scenario_status
 from concierge.models import FlightState, utcnow
 from concierge.providers.aeroapi import AeroApiStatus
 from concierge.providers.base import ProviderError, UnknownOutcome
 from concierge.providers.duffel import DuffelFlights
-from concierge.providers.messaging import TwilioSms
+from concierge.providers.messaging import SmtpEmail, TwilioSms
 
 
 def duffel(handler):
@@ -100,7 +102,7 @@ def test_duffel_5xx_on_order_is_unknown_but_4xx_is_a_clean_failure():
 
 
 def test_unknown_outcome_is_never_retried():
-    c = build({})
+    c = build(DEMO)
     calls = []
 
     def book(*args):
@@ -136,6 +138,33 @@ def test_twilio_request():
     sms.send(demo_trip().member, "t", "hello")
 
 
+def test_email_uses_a_verified_tls_connection(monkeypatch):
+    seen = {}
+
+    class Server:
+        def __init__(self, host, port, timeout):
+            seen["host"] = host
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, context):
+            seen["verify"] = context.verify_mode == ssl.CERT_REQUIRED and context.check_hostname
+
+        def login(self, user, password):
+            seen["user"] = user
+
+        def send_message(self, message):
+            seen["to"] = message["To"]
+
+    monkeypatch.setattr("smtplib.SMTP", Server)
+    SmtpEmail("mail.test", 587, "u", "p", "from@example.com").send(demo_trip().member, "Subject", "Body")
+    assert seen == {"host": "mail.test", "verify": True, "user": "u", "to": "asha@example.com"}
+
+
 class FakeClaude:
     """Stands in for anthropic.Anthropic().beta.messages.create."""
 
@@ -151,7 +180,7 @@ class FakeClaude:
 
 
 def run_with_advisor(fake):
-    c = build({})
+    c = build(DEMO)
     c.agent.advisor = ClaudeAdvisor(client=fake)
     [case] = c.monitor.ingest(scenario_status("cancel_first", c.store.trips()[0], c.world))
     return case

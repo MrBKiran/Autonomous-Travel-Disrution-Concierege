@@ -2,8 +2,9 @@ from datetime import timedelta
 
 import pytest
 
+from concierge.airports import local
 from concierge.demo import SCENARIOS, scenario_status
-from concierge.models import CaseStatus, FlightState, FlightStatus, utcnow
+from concierge.models import CaseStatus, FlightOption, FlightState, FlightStatus, utcnow
 from concierge.monitor import poll_interval
 from concierge.policy import is_feasible, policy_for
 
@@ -78,8 +79,25 @@ def test_booking_outage_escalates_without_losing_booking(c, play):
     assert c.world.cancelled_refs == set()
 
 
+def land_the_next_day(c):
+    """Move every replacement to land at noon the day after, so the stay must move whatever the time now."""
+    planned = local(c.store.trips()[0].segments[-1].arrives, "LHR")
+    noon = planned.replace(hour=12, minute=0) + timedelta(days=1)
+    search = c.world.search
+
+    def later(option):
+        shift = noon - option.arrives
+        return option.model_copy(update={"segments": [
+            s.model_copy(update={"departs": s.departs + shift, "arrives": s.arrives + shift})
+            for s in option.segments]})
+
+    c.world.search = lambda *args: [later(o) for o in search(*args)]
+
+
 @pytest.mark.parametrize("operation", ["cancel", "hotel"])
 def test_partial_failures_keep_the_new_flight_and_flag_follow_up(c, play, operation):
+    if operation == "hotel":
+        land_the_next_day(c)
     c.world.failures[operation] = 1
     case = play("cancel_onward")
     assert case.status == CaseStatus.RESOLVED and case.follow_ups
@@ -183,3 +201,18 @@ def test_switching_clears_a_late_arrival_notice(c, play):
     c.store.save_trip(stay)
     c.agent._undo_hotel_changes(saved, stay)
     assert stay.hotels[0].late_arrival is None
+
+
+def test_stale_inventory_cannot_resell_the_cancelled_flight(c):
+    """Found against Duffel's test system: the cancelled flight was still on sale and was rebooked."""
+    trip = c.store.trips()[0]
+    search = c.world.search
+
+    def with_stale_offer(*args):
+        stale = FlightOption(id="STALE", segments=[s.model_copy(update={"booking_ref": None})
+                                                   for s in trip.segments], price=0)
+        return [stale, *search(*args)]
+
+    c.agent.flights.search = with_stale_offer
+    [case] = c.monitor.ingest(scenario_status("cancel_first", trip, c.world))
+    assert case.status == CaseStatus.RESOLVED and "STALE" not in [e.option.id for e in case.options]

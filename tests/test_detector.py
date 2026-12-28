@@ -1,7 +1,7 @@
 from datetime import timedelta
 
 from concierge.demo import demo_trip
-from concierge.detector import detect, status_key
+from concierge.detector import MAX_EARLIER, detect, status_key
 from concierge.models import DisruptionType, FlightState, FlightStatus, utcnow
 
 
@@ -76,3 +76,16 @@ def test_a_delay_does_not_hide_a_later_cancellation():
     both = statuses(first, FlightState.DELAYED, 200) | statuses(second, FlightState.CANCELLED)
     found = detect(trip, both)
     assert (found.type, found.segment_index) == (DisruptionType.CANCELLATION, 1)
+
+
+def test_news_weeks_ahead_does_not_move_the_member_earlier():
+    """Found against Duffel's test system: a cancellation a month out was rebooked to the same day."""
+    trip = demo_trip(utcnow() + timedelta(days=30))
+    for index, seg in enumerate(trip.segments):
+        status = FlightStatus(flight_no=seg.flight_no, departs=seg.departs, state=FlightState.CANCELLED)
+        disruption = detect(trip, {status_key(seg.flight_no, seg.departs): status})
+        assert disruption.segment_index == index
+        earliest = seg.departs - MAX_EARLIER
+        if index:
+            earliest = max(earliest, trip.segments[0].arrives)
+        assert disruption.ready_at >= earliest > utcnow() + timedelta(days=29)

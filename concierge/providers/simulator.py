@@ -98,7 +98,7 @@ class SimulatedWorld:
             if option.id in self.sold_out:
                 raise SoldOut(f"{option.segments[0].flight_no} just sold out")
             ref = self._ref("PNR")
-            booked = [s.model_copy(update={"booking_ref": ref}) for s in option.segments]
+            booked = [s.model_copy(update={"booking_ref": ref, "managed": True}) for s in option.segments]
             self.bookings[idempotency_key] = booked
             return booked
 
@@ -107,7 +107,7 @@ class SimulatedWorld:
         self.cancelled_refs.update(f"{s.booking_ref}:{s.flight_no}" for s in segments)
 
     # ----- hotels -----
-    def change_dates(self, stay: HotelStay, check_in: date, check_out: date) -> HotelStay:
+    def change_dates(self, stay: HotelStay, check_in: date, check_out: date, member: Member = None) -> HotelStay:
         self._maybe_fail("hotel")
         return stay.model_copy(update={"check_in": check_in, "check_out": check_out})
 
@@ -119,7 +119,8 @@ class SimulatedWorld:
         self._maybe_fail("hotel")
         return stay.model_copy(update={"late_arrival": eta})
 
-    def search_hotels(self, airport: str, night: date) -> list[HotelOffer]:
+    def search_hotels(self, airport: str, night: date, nights: int = 1,
+                      near_airport: bool = False) -> list[HotelOffer]:
         self._maybe_fail("hotel")
         return [
             HotelOffer(id=f"{airport}-T", name=f"{airport} Terminal Hotel", airport=airport,
@@ -130,20 +131,23 @@ class SimulatedWorld:
                        nightly_rate=420, distance_km=6.0),
         ]
 
-    def book_hotel(self, offer: HotelOffer, night: date, member: Member, idempotency_key: str) -> HotelStay:
+    def book_hotel(self, offer: HotelOffer, night: date, member: Member, idempotency_key: str,
+                   nights: int = 1) -> HotelStay:
         with self.lock:
             if idempotency_key in self.hotel_bookings:
                 return self.hotel_bookings[idempotency_key]
             self._maybe_fail("hotel")
             stay = HotelStay(booking_ref=self._ref("HTL"), name=offer.name, airport=offer.airport,
-                             check_in=night, check_out=night + timedelta(days=1),
-                             nightly_rate=offer.nightly_rate)
+                             check_in=night, check_out=night + timedelta(days=nights),
+                             nightly_rate=offer.nightly_rate, managed=True)
             self.hotel_bookings[idempotency_key] = stay
             return stay
 
 
 class SimulatedHotels:
     """HotelProvider view over the simulated world."""
+
+    can_notify_hotel = True
 
     def __init__(self, world: SimulatedWorld):
         self.world = world

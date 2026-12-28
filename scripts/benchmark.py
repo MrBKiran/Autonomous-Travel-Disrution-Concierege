@@ -43,7 +43,7 @@ def windows():
 
 def run(runs: int, seed: int = 1) -> dict:
     rng = random.Random(seed)
-    concierge = build({})
+    concierge = build({"CONCIERGE_DEMO": "1", "CONCIERGE_DEMO_PASSWORD": "benchmark-only"})
     detected = expected = resolvable = resolved = unsafe = 0
     pipeline_ms, checks = [], {}
 
