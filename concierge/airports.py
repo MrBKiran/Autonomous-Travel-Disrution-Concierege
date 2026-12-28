@@ -1,5 +1,6 @@
 """Airport data: local times and minimum connection times."""
 
+import math
 from datetime import datetime
 from functools import lru_cache
 from zoneinfo import ZoneInfo
@@ -23,6 +24,17 @@ def known(code: str) -> bool:
 def city(code: str) -> str:
     row = _table().get(code)
     return (row["city"] or row["name"]) if row else code
+
+
+def coords(code: str) -> tuple[float, float]:
+    row = _table()[code]
+    return row["lat"], row["lon"]
+
+
+def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    (la1, lo1), (la2, lo2) = ((math.radians(x), math.radians(y)) for x, y in (a, b))
+    h = math.sin((la2 - la1) / 2) ** 2 + math.cos(la1) * math.cos(la2) * math.sin((lo2 - lo1) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(h))
 
 
 def tz_name(code: str) -> str:

@@ -6,10 +6,11 @@ from datetime import date, datetime, time, timedelta
 
 from . import airports
 from .models import Charge, FlightOption, HotelOffer, Member, Trip, TripSource, utcnow
-from .policy import policy_for
+from .policy import distinct, policy_for
 from .providers.base import ProviderError, UnknownOutcome
 
 QUOTE_LIFETIME = timedelta(minutes=20)
+MAX_RESULTS = 30  # a real search returns hundreds of fares
 
 
 class BookingError(Exception):
@@ -53,7 +54,8 @@ class Bookings:
             raise BookingError(f"Flight search is unavailable: {exc}")
         found = [o for o in options if o.departs > utcnow() + timedelta(hours=1) and o.price <= limit
                  and airports.local(o.departs, origin).date() == day]
-        return [{"quote_id": self._quote(member, o), "option": o} for o in sorted(found, key=lambda o: o.price)]
+        cheapest = distinct(sorted(found, key=lambda o: o.price))[:MAX_RESULTS]
+        return [{"quote_id": self._quote(member, o), "option": o} for o in cheapest]
 
     def book_flights(self, member: Member, quote_id: str) -> Trip:
         if not (member.born_on and member.title and member.gender and member.given_name and member.family_name):
@@ -88,7 +90,7 @@ class Bookings:
             raise BookingError(f"Hotel search is unavailable: {exc}")
         limit = policy_for(member.tier).max_hotel_rate
         return [{"quote_id": self._quote(member, o, (trip.id, night, nights)), "offer": o, "check_in": night}
-                for o in sorted(offers, key=lambda o: o.nightly_rate) if o.nightly_rate <= limit]
+                for o in sorted(offers, key=lambda o: o.nightly_rate) if o.nightly_rate <= limit][:MAX_RESULTS]
 
     def book_hotel(self, member: Member, quote_id: str) -> Trip:
         offer, (trip_id, night, nights) = self._take(member, quote_id, HotelOffer)

@@ -3,7 +3,7 @@ from datetime import timedelta
 import pytest
 
 from concierge.demo import SCENARIOS, scenario_status
-from concierge.models import CaseStatus, FlightState, FlightStatus, utcnow
+from concierge.models import CaseStatus, FlightOption, FlightState, FlightStatus, utcnow
 from concierge.monitor import poll_interval
 from concierge.policy import is_feasible, policy_for
 
@@ -183,3 +183,18 @@ def test_switching_clears_a_late_arrival_notice(c, play):
     c.store.save_trip(stay)
     c.agent._undo_hotel_changes(saved, stay)
     assert stay.hotels[0].late_arrival is None
+
+
+def test_stale_inventory_cannot_resell_the_cancelled_flight(c):
+    """Found against Duffel's test system: the cancelled flight was still on sale and was rebooked."""
+    trip = c.store.trips()[0]
+    search = c.world.search
+
+    def with_stale_offer(*args):
+        stale = FlightOption(id="STALE", segments=[s.model_copy(update={"booking_ref": None})
+                                                   for s in trip.segments], price=0)
+        return [stale, *search(*args)]
+
+    c.agent.flights.search = with_stale_offer
+    [case] = c.monitor.ingest(scenario_status("cancel_first", trip, c.world))
+    assert case.status == CaseStatus.RESOLVED and "STALE" not in [e.option.id for e in case.options]

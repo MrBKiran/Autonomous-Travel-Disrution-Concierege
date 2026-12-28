@@ -9,7 +9,7 @@ from datetime import timedelta
 from pydantic import BaseModel
 
 from .airports import mct_minutes
-from .models import Disruption, Evaluated, FlightOption, Segment
+from .models import Disruption, DisruptionType, Evaluated, FlightOption, Segment
 
 CABINS = ["economy", "premium_economy", "business", "first"]
 
@@ -51,6 +51,17 @@ def is_feasible(option: FlightOption, disruption: Disruption, destination: str) 
     return all(s.arrives > s.departs for s in segs)
 
 
+def distinct(items: list, option_of=lambda item: item) -> list:
+    """Suppliers sell one itinerary under several fares: keep the first of each."""
+    seen, kept = set(), []
+    for item in items:
+        flights = tuple((s.flight_no, s.departs) for s in option_of(item).segments)
+        if flights not in seen:
+            seen.add(flights)
+            kept.append(item)
+    return kept
+
+
 def evaluate(
     options: list[FlightOption],
     disruption: Disruption,
@@ -63,8 +74,14 @@ def evaluate(
     cabin = max((CABINS.index(s.cabin) for s in original), default=0)
     carriers = {s.carrier for s in original}
 
+    # Supplier inventory can lag: never "rebook" someone onto the flight that just failed them.
+    failed = original[0] if disruption.type != DisruptionType.MISSED_CONNECTION else None
+
     results = []
     for o in options:
+        if failed and any(s.flight_no == failed.flight_no and abs(s.departs - failed.departs) < timedelta(hours=12)
+                          for s in o.segments):
+            continue
         if not is_feasible(o, disruption, destination):
             continue
         violations = []
@@ -92,4 +109,4 @@ def evaluate(
         results.append(Evaluated(option=o, violations=violations, score=round(score, 2)))
 
     results.sort(key=lambda e: (not e.compliant, e.score, e.option.arrives, e.option.id))
-    return results
+    return distinct(results, lambda e: e.option)

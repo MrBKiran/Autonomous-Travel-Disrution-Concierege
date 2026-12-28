@@ -9,6 +9,8 @@ from .policy import policy_for
 
 # Time a member at the airport needs before they can board a replacement.
 REBOOK_LEAD = timedelta(minutes=60)
+# A replacement may leave a little before the planned flight, never days before it.
+MAX_EARLIER = timedelta(hours=3)
 
 
 def status_key(flight_no: str, departs: datetime) -> str:
@@ -64,11 +66,13 @@ def detect(trip: Trip, statuses: dict[str, FlightStatus], now: Optional[datetime
         )
 
     def at_airport(i):
-        """When the member can be at the departure airport of segment i."""
+        """The earliest a replacement for segment i should leave."""
+        planned = trip.segments[i].departs - MAX_EARLIER  # news can arrive weeks ahead
         if not i:
-            return now
+            return max(planned, now)
         inbound = trip.segments[i - 1]
-        return _eta(inbound, _find(statuses, inbound)) + timedelta(minutes=mct_minutes(trip.segments[i].origin))
+        landed = _eta(inbound, _find(statuses, inbound))
+        return max(planned, landed + timedelta(minutes=mct_minutes(trip.segments[i].origin)))
 
     # Cancellations and diversions first: a delay we chose to sit out must not hide them.
     for i, seg in enumerate(trip.segments):

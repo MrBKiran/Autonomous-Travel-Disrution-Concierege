@@ -207,7 +207,7 @@ class ConciergeAgent:
             try:
                 options = self.flights.search(d.from_airport, trip.destination, d.ready_at, trip.member)
                 # Look at the next day too when today is thin.
-                if len(options) < 3:
+                if sum(o.departs >= d.ready_at for o in options) < 3:
                     seen = {o.id for o in options}
                     later = self.flights.search(d.from_airport, trip.destination,
                                                 d.ready_at + timedelta(hours=24), trip.member)
@@ -356,17 +356,25 @@ class ConciergeAgent:
 
     def _book_airport_room(self, case: Case, trip: Trip, night, policy: Policy) -> None:
         airport = case.disruption.from_airport
-        offers = [o for o in self.hotels.search(airport, night) if o.nightly_rate <= policy.max_hotel_rate]
+        offers = [o for o in self.hotels.search(airport, night, near_airport=True)
+                  if o.nightly_rate <= policy.max_hotel_rate]
         if not offers:
             case.follow_ups.append("No hotel within policy near the airport")
             case.log(case.follow_ups[-1])
             return
-        best = min(offers, key=lambda o: (not o.refundable, o.distance_km, o.nightly_rate))
-        key = f"{case.id}:{airport}:{night}"
-        stay = self.journal.run(
-            "book_hotel", key, f"book {best.name} for {night}",
-            lambda: self.hotels.book(best, night, trip.member, key),
-            case.id, trip.member.id, reference=lambda s: s.booking_ref)
+        ranked = sorted(offers, key=lambda o: (not o.refundable, o.distance_km, o.nightly_rate))
+        for attempt, best in enumerate(ranked[:3]):
+            key = f"{case.id}:{airport}:{night}:{attempt}"
+            try:
+                stay = self.journal.run(
+                    "book_hotel", key, f"book {best.name} for {night}",
+                    lambda: self.hotels.book(best, night, trip.member, key),
+                    case.id, trip.member.id, reference=lambda s: s.booking_ref)
+                break
+            except SoldOut as exc:
+                case.log(f"{best.name}: {exc}; trying another hotel")
+        else:
+            raise ProviderError("no room near the airport could be confirmed")
         trip.hotels.append(stay)
         case.booked_hotels.append(stay.booking_ref)
         self.store.save_trip(trip)

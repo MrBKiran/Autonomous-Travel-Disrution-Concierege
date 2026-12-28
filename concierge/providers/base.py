@@ -41,7 +41,9 @@ class FlightProvider(Protocol):
 class HotelProvider(Protocol):
     can_notify_hotel: bool  # whether late arrivals can be sent to the property
 
-    def search(self, airport: str, night: date, nights: int = 1) -> list[HotelOffer]: ...
+    def search(self, airport: str, night: date, nights: int = 1, near_airport: bool = False) -> list[HotelOffer]:
+        """Rooms in the airport's city, or with near_airport only those close to the terminal."""
+        ...
 
     def book(self, offer: HotelOffer, night: date, member: Member, idempotency_key: str,
              nights: int = 1) -> HotelStay: ...

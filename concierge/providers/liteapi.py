@@ -10,12 +10,14 @@ from typing import Optional
 
 import httpx
 
+from .. import airports
 from ..models import HotelOffer, HotelStay, Member
 from .base import ProviderError, SoldOut, UnknownOutcome
 
 log = logging.getLogger(__name__)
 SEARCH_URL = "https://api.liteapi.travel/v3.0"
 BOOK_URL = "https://book.liteapi.travel/v3.0"
+AIRPORT_RADIUS_M = 8000
 MAX_PRICE_RISE = 1.25  # when moving a stay, refuse a rate this much above the old one
 
 
@@ -47,15 +49,24 @@ class LiteApiHotels:
         except ValueError as exc:
             raise unsure("LiteAPI sent an unreadable reply") from exc
 
-    def search(self, airport: str, night: date, nights: int = 1, hotel_id: Optional[str] = None) -> list[HotelOffer]:
-        where = {"hotelIds": [hotel_id]} if hotel_id else {"iataCode": airport}
+    def search(self, airport: str, night: date, nights: int = 1, near_airport: bool = False,
+               hotel_id: Optional[str] = None) -> list[HotelOffer]:
+        here = airports.coords(airport)
+        if hotel_id:
+            where = {"hotelIds": [hotel_id]}
+        elif near_airport:  # an airport code alone returns hotels from all over the city
+            where = {"latitude": here[0], "longitude": here[1], "radius": AIRPORT_RADIUS_M}
+        else:
+            where = {"iataCode": airport}
         reply = self._call("POST", f"{SEARCH_URL}/hotels/rates", json={
             **where, "checkin": night.isoformat(), "checkout": (night + timedelta(days=nights)).isoformat(),
             "currency": self.currency, "guestNationality": self.nationality,
-            "occupancies": [{"adults": 1}], "maxRatesPerHotel": 1, "includeHotelData": True, "limit": 30,
+            "occupancies": [{"adults": 1}], "maxRatesPerHotel": 10, "includeHotelData": True, "limit": 30,
         })
         names = {h.get("id"): h.get("name") for h in reply.get("hotels", [])}
-        offers = []
+        away = {h.get("id"): round(airports.distance_km(here, (h["latitude"], h["longitude"])), 1)
+                for h in reply.get("hotels", []) if h.get("latitude") is not None and h.get("longitude") is not None}
+        best = {}  # (hotel, refundable) -> cheapest offer
         for hotel in reply.get("data", []):
             for room in hotel.get("roomTypes", []):
                 try:
@@ -63,21 +74,30 @@ class LiteApiHotels:
                     total = rate["retailRate"]["total"][0]
                     if total["currency"] != self.currency:
                         continue
-                    offers.append(HotelOffer(
+                    offer = HotelOffer(
                         id=room["offerId"], hotel_id=hotel["hotelId"], airport=airport,
                         name=names.get(hotel["hotelId"]) or hotel["hotelId"],
                         nightly_rate=round(float(total["amount"]) / nights, 2),
-                        refundable=rate.get("cancellationPolicies", {}).get("refundableTag") == "RFN"))
+                        refundable=rate.get("cancellationPolicies", {}).get("refundableTag") == "RFN",
+                        distance_km=away.get(hotel["hotelId"], 0.0))
+                    key = (offer.hotel_id, offer.refundable)
+                    if key not in best or offer.nightly_rate < best[key].nightly_rate:
+                        best[key] = offer
                 except (KeyError, IndexError, TypeError, ValueError):
                     log.warning("skipping a hotel rate with an unexpected shape")
-        return offers
+        # A non-refundable rate is only worth showing when it is the cheaper one.
+        return [o for (hotel, refundable), o in best.items()
+                if refundable or (hotel, True) not in best or o.nightly_rate < best[hotel, True].nightly_rate]
 
     def book(self, offer: HotelOffer, night: date, member: Member, idempotency_key: str,
              nights: int = 1) -> HotelStay:
         if self.live and not self.allow_live:
             raise ProviderError("refusing to book with a live key; set CONCIERGE_ALLOW_LIVE=1 to permit it")
-        quoted = self._call("POST", f"{BOOK_URL}/rates/prebook",
-                            json={"offerId": offer.id, "usePaymentSdk": False})["data"]
+        try:  # nothing is bought yet, so any refusal here just means "pick another room"
+            quoted = self._call("POST", f"{BOOK_URL}/rates/prebook",
+                                json={"offerId": offer.id, "usePaymentSdk": False})["data"]
+        except ProviderError as exc:
+            raise SoldOut(f"the supplier could not hold that room ({exc})") from exc
         if float(quoted["price"]) > offer.nightly_rate * nights * 1.02 + 1:
             raise SoldOut("the price went up before we could book")
         first, last = member.given_name or member.name.split()[0], member.family_name or member.name.split()[-1]

@@ -119,7 +119,8 @@ class SimulatedWorld:
         self._maybe_fail("hotel")
         return stay.model_copy(update={"late_arrival": eta})
 
-    def search_hotels(self, airport: str, night: date, nights: int = 1) -> list[HotelOffer]:
+    def search_hotels(self, airport: str, night: date, nights: int = 1,
+                      near_airport: bool = False) -> list[HotelOffer]:
         self._maybe_fail("hotel")
         return [
             HotelOffer(id=f"{airport}-T", name=f"{airport} Terminal Hotel", airport=airport,

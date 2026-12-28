@@ -107,6 +107,7 @@ These limits are sample values. Set your own in `concierge/policy.py`.
 pytest                              # no network needed
 CONCIERGE_TEST_POSTGRES=postgresql://... pytest    # also run the durability tests on PostgreSQL
 python -m scripts.benchmark         # detection, rebooking and message measurements
+python -m scripts.live_check        # book and cancel on Duffel and LiteAPI test systems
 ```
 
 From `python -m scripts.benchmark --runs 2000` on the simulator, with random outages and sold-out
@@ -117,9 +118,9 @@ before departure and 30 minutes a day or more out. Real supplier calls take long
 
 ## Before real members use it
 
-- **No supplier adapter has been run against the real service.** Duffel, LiteAPI, AeroAPI, Twilio
-  and Claude are tested against mocked responses built from their documentation. Try each with a
-  test key first.
+- **Only the test systems have been used.** Flight and room booking, cancellation and a full
+  disruption run work on Duffel's test mode and LiteAPI's sandbox. Live fares, Duffel's webhook,
+  AeroAPI, Twilio, SMTP and Claude have never been run against the real services.
 - **No card is charged.** The app keeps a ledger of what the member owes and what the card benefit
   covered, for the card issuer to bill.
 - **It can only cancel tickets it bought.** For other trips it tells the member what to cancel.

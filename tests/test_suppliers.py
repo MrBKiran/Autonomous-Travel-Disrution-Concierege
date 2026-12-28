@@ -153,3 +153,80 @@ def test_a_short_or_missing_refund_is_chased(c, refund, follow_up):
 def test_a_delay_gets_no_credit_so_the_limit_covers_the_whole_fare(c):
     case = whole_fare_case(c, refund=None, scenario="missed_connection", paid=5000)
     assert all(e.option.price == e.option.fare for e in case.options)
+
+
+def test_liteapi_keeps_the_cheapest_refundable_rate_of_each_hotel():
+    """The test system returns many rates per hotel; the cheapest is usually non-refundable."""
+    room = lambda offer, amount, tag: {"offerId": offer, "rates": [{
+        "retailRate": {"total": [{"amount": amount, "currency": "USD"}]},
+        "cancellationPolicies": {"refundableTag": tag}}]}
+    reply = {"data": [{"hotelId": "lp1", "roomTypes": [
+        room("cheap", 100, "NRFN"), room("flex-dear", 180, "RFN"), room("flex", 140, "RFN")]}]}
+    hotels = liteapi(lambda r: httpx.Response(200, json=reply))
+    assert sorted(o.id for o in hotels.search("LHR", NIGHT)) == ["cheap", "flex"]
+
+
+@pytest.mark.parametrize("status", [400, 409])
+def test_a_refused_hold_means_try_another_room(status):
+    """Seen on the test system: the price moves between searching and booking."""
+    handler = hotel_api([])
+
+    def refusing(request):
+        if request.url.path == "/v3.0/rates/prebook":
+            return httpx.Response(status, json={"error": {"code": 2001}})
+        return handler(request)
+
+    hotels = liteapi(refusing)
+    [offer] = hotels.search("LHR", NIGHT, nights=2)
+    with pytest.raises(SoldOut):
+        hotels.book(offer, NIGHT, demo_member(), "k", nights=2)
+
+
+def test_agent_tries_the_next_airport_room(c):
+    real, calls = c.agent.hotels.book, []
+
+    def book(offer, *args):
+        calls.append(offer.name)
+        if len(calls) == 1:
+            raise SoldOut("gone")
+        return real(offer, *args)
+
+    c.agent.hotels.book = book
+    trip = c.store.trips()[0]
+    trip.member.home_airport = "BOM"
+    c.store.save_member(trip.member)
+    c.world.price_surcharge = 0
+    search = c.world.search
+
+    def only_tomorrow(origin, destination, after, member):
+        return search(origin, destination, after + timedelta(hours=14), member)
+
+    c.world.search = only_tomorrow
+    [case] = c.monitor.ingest(scenario_status("cancel_first", trip, c.world))
+    assert case.status == CaseStatus.RESOLVED and len(set(calls)) == 2
+    assert any("trying another hotel" in e.text for e in case.timeline)
+
+
+def test_liteapi_looks_close_to_the_terminal_for_an_airport_room():
+    asked = []
+
+    def handler(request):
+        asked.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": [], "hotels": []})
+
+    hotels = liteapi(handler)
+    hotels.search("LHR", NIGHT, near_airport=True)
+    hotels.search("LHR", NIGHT)
+    near, city = asked
+    assert round(near["latitude"]) == 51 and near["radius"] == 8000 and "iataCode" not in near
+    assert city["iataCode"] == "LHR" and "latitude" not in city
+
+
+def test_the_same_flights_at_several_fares_are_listed_once(c):
+    search = c.world.search
+    c.world.search = lambda *a: [x for o in search(*a)
+                                 for x in (o.model_copy(update={"id": o.id + "-flex", "price": o.price + 80}), o)]
+    [case] = c.monitor.ingest(scenario_status("cancel_first", c.store.trips()[0], c.world))
+    flights = [tuple(s.flight_no + s.departs.isoformat() for s in e.option.segments) for e in case.options]
+    assert len(flights) == len(set(flights))
+    assert not any(e.option.id.endswith("-flex") for e in case.options)
