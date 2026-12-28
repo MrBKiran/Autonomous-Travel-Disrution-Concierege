@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Travel Concierge</title>
+  <link rel="stylesheet" href="/static/styles.css">
+</head>
+<body>
+  <header>
+    <div>
+      <p class="eyebrow">Card travel concierge</p>
+      <h1 id="greeting">Your trip</h1>
+    </div>
+    <span id="tier" class="tier"></span>
+  </header>
+  <main>
+    <section id="alert" class="alert" aria-live="polite" hidden></section>
+    <section class="card">
+      <h2>Itinerary</h2>
+      <ol id="itinerary" class="legs"></ol>
+      <div id="hotels"></div>
+    </section>
+    <section class="card" id="options-card" hidden>
+      <h2>Rebooking options</h2>
+      <div id="options"></div>
+    </section>
+    <section class="card" id="timeline-card" hidden>
+      <h2>What the concierge did</h2>
+      <ol id="timeline" class="timeline"></ol>
+    </section>
+    <section class="card">
+      <h2>Messages</h2>
+      <div id="messages"></div>
+    </section>
+    <section class="card demo" id="demo" hidden>
+      <h2>Demo controls</h2>
+      <p class="muted">Simulated airline and hotel data. Pick a disruption to watch the concierge handle it.</p>
+      <div id="scenarios" class="buttons"></div>
+    </section>
+    <p id="modes" class="muted small"></p>
+    <p id="error" class="error" role="alert"></p>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
