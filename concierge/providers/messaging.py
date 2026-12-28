@@ -1,6 +1,7 @@
 """Delivery channels. Each returns normally or raises."""
 
 import smtplib
+import ssl
 from email.message import EmailMessage
 
 import httpx
@@ -51,7 +52,7 @@ class SmtpEmail:
         message["From"], message["To"], message["Subject"] = self.sender, member.email, title
         message.set_content(body)
         with smtplib.SMTP(self.host, self.port, timeout=15) as smtp:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())  # verify the server
             if self.user:
                 smtp.login(self.user, self.password)
             smtp.send_message(message)

@@ -17,6 +17,7 @@ CABINS = ["economy", "premium_economy", "business", "first"]
 class Policy(BaseModel):
     max_fare_difference: float
     max_hotel_rate: float
+    max_booking_fare: float = 1500  # ordinary bookings, not rebookings
     max_stops: int = 1
     max_extra_arrival_hours: float = 36
     delay_threshold_minutes: int = 180
@@ -24,9 +25,10 @@ class Policy(BaseModel):
 
 
 TIERS = {
-    "platinum": Policy(max_fare_difference=900, max_hotel_rate=350),
-    "gold": Policy(max_fare_difference=500, max_hotel_rate=220),
-    "classic": Policy(max_fare_difference=250, max_hotel_rate=150, delay_threshold_minutes=240),
+    "platinum": Policy(max_fare_difference=900, max_hotel_rate=350, max_booking_fare=6000),
+    "gold": Policy(max_fare_difference=500, max_hotel_rate=220, max_booking_fare=3000),
+    "classic": Policy(max_fare_difference=250, max_hotel_rate=150, max_booking_fare=1500,
+                      delay_threshold_minutes=240),
 }
 
 
@@ -68,7 +70,7 @@ def evaluate(
         violations = []
         if o.price > policy.max_fare_difference:
             violations.append(
-                f"fare difference ${o.price:,.0f} is above the ${policy.max_fare_difference:,.0f} limit"
+                f"extra cost {o.price:,.0f} is above the {policy.max_fare_difference:,.0f} card limit"
             )
         if o.stops > policy.max_stops:
             violations.append(f"{o.stops} stops, limit is {policy.max_stops}")

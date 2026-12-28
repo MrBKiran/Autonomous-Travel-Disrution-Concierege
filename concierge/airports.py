@@ -1,33 +1,41 @@
-"""Small airport table used for local times and minimum connection times."""
+"""Airport data: local times and minimum connection times."""
 
 from datetime import datetime
+from functools import lru_cache
 from zoneinfo import ZoneInfo
 
-# code: (city, IANA time zone, minimum connection time in minutes)
-AIRPORTS = {
-    "BLR": ("Bengaluru", "Asia/Kolkata", 60),
-    "BOM": ("Mumbai", "Asia/Kolkata", 75),
-    "DEL": ("Delhi", "Asia/Kolkata", 75),
-    "DXB": ("Dubai", "Asia/Dubai", 75),
-    "DOH": ("Doha", "Asia/Qatar", 60),
-    "FRA": ("Frankfurt", "Europe/Berlin", 60),
-    "LHR": ("London", "Europe/London", 90),
-    "JFK": ("New York", "America/New_York", 90),
-    "SIN": ("Singapore", "Asia/Singapore", 60),
-}
-DEFAULT_MCT = 90
+import airportsdata
+
+# Minimum connection times in minutes where we know better than the default.
+MCT = {"BLR": 60, "BOM": 75, "DEL": 75, "DXB": 75, "DOH": 60, "FRA": 60, "LHR": 90, "JFK": 90, "SIN": 60}
+DEFAULT_MCT = 75
+
+
+@lru_cache(maxsize=1)
+def _table() -> dict:
+    return airportsdata.load("IATA")
+
+
+def known(code: str) -> bool:
+    return code in _table()
 
 
 def city(code: str) -> str:
-    return AIRPORTS.get(code, (code, "UTC", DEFAULT_MCT))[0]
+    row = _table().get(code)
+    return (row["city"] or row["name"]) if row else code
+
+
+def tz_name(code: str) -> str:
+    row = _table().get(code)
+    return row["tz"] if row and row["tz"] else "UTC"
 
 
 def tz(code: str) -> ZoneInfo:
-    return ZoneInfo(AIRPORTS.get(code, (code, "UTC", DEFAULT_MCT))[1])
+    return ZoneInfo(tz_name(code))
 
 
 def mct_minutes(code: str) -> int:
-    return AIRPORTS.get(code, (code, "UTC", DEFAULT_MCT))[2]
+    return MCT.get(code, DEFAULT_MCT)
 
 
 def local(dt: datetime, code: str) -> datetime:

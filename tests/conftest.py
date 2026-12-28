@@ -3,10 +3,12 @@ import pytest
 from concierge.app import build
 from concierge.demo import scenario_status
 
+DEMO = {"CONCIERGE_DEMO": "1", "CONCIERGE_DEMO_PASSWORD": "test-password-1"}
+
 
 @pytest.fixture
 def c():
-    return build({})
+    return build(DEMO)
 
 
 @pytest.fixture

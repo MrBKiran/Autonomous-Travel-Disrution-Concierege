@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Optional
@@ -20,6 +21,7 @@ class Segment(BaseModel):
     arrives: datetime
     cabin: str = "economy"
     booking_ref: Optional[str] = None
+    managed: bool = False  # ticketed through the concierge, so we can cancel it
 
 
 class HotelStay(BaseModel):
@@ -28,8 +30,12 @@ class HotelStay(BaseModel):
     airport: str
     check_in: date
     check_out: date
-    nightly_rate: float
+    nightly_rate: float = 0.0
     late_arrival: Optional[datetime] = None
+    managed: bool = False  # booked through the concierge, so we can change it
+    hotel_id: Optional[str] = None
+    refundable: bool = True
+    cancel_by_hand: Optional[str] = None  # an older booking that could not be released
 
 
 class Member(BaseModel):
@@ -43,15 +49,22 @@ class Member(BaseModel):
     given_name: str = ""
     family_name: str = ""
     born_on: str = ""
-    title: str = "mr"
-    gender: str = "m"
+    title: str = ""
+    gender: str = ""
+
+
+class TripSource(str, Enum):
+    BOOKED = "booked"  # bought through the concierge: we may rebook on our own
+    EXTERNAL = "external"  # bought elsewhere: we ask before buying
 
 
 class Trip(BaseModel):
     id: str
     member: Member
+    source: TripSource = TripSource.BOOKED
     segments: list[Segment]
     hotels: list[HotelStay] = Field(default_factory=list)
+    fare_paid: float = 0.0  # what was paid here for the current tickets, when known
 
     @property
     def destination(self) -> str:
@@ -101,7 +114,8 @@ class Disruption(BaseModel):
 class FlightOption(BaseModel):
     id: str
     segments: list[Segment]
-    price: float  # fare difference charged for the replacement, in USD
+    price: float  # what the replacement costs on top of the ticket it replaces
+    fare: Optional[float] = None  # the full ticket price, when the supplier states totals
     seats: int = 9
     source_ref: Optional[str] = None  # provider offer id
 
@@ -123,7 +137,9 @@ class HotelOffer(BaseModel):
     name: str
     airport: str
     nightly_rate: float
-    distance_km: float
+    distance_km: float = 0.0
+    hotel_id: Optional[str] = None
+    refundable: bool = True
 
 
 class Evaluated(BaseModel):
@@ -144,6 +160,7 @@ class CaseStatus(str, Enum):
     NEEDS_APPROVAL = "needs_approval"
     ESCALATED = "escalated"
     KEPT = "kept"  # a delay where the current flight is still the best way there
+    CLOSED = "closed"  # finished by the travel desk
 
 
 class Event(BaseModel):
@@ -156,12 +173,16 @@ class Case(BaseModel):
     trip_id: str
     member_id: str
     disruption: Disruption
+    trip_source: TripSource = TripSource.BOOKED
+    recommended_option_id: Optional[str] = None
+    member_actions: list[str] = Field(default_factory=list)  # things only the member can do
     status: CaseStatus = CaseStatus.DETECTED
     options: list[Evaluated] = Field(default_factory=list)
     chosen_option_id: Optional[str] = None
     reason: str = ""
     decided_by: str = "rules"
     member_cost: float = 0.0
+    covered_cost: float = 0.0
     hotel_actions: list[str] = Field(default_factory=list)
     follow_ups: list[str] = Field(default_factory=list)
     timeline: list[Event] = Field(default_factory=list)
@@ -176,6 +197,10 @@ class Case(BaseModel):
 
 
 class Notification(BaseModel):
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    member_id: str = ""
+    attempts: int = 0
+    next_attempt: Optional[datetime] = None
     case_id: str
     channel: str
     to: str
@@ -183,4 +208,30 @@ class Notification(BaseModel):
     body: str
     delivered: bool = True
     error: str = ""
+    at: datetime = Field(default_factory=utcnow)
+
+
+class Role(str, Enum):
+    MEMBER = "member"
+    DESK = "desk"  # travel desk staff: provisions members and works the queue
+
+
+class User(BaseModel):
+    id: str
+    email: str
+    role: Role = Role.MEMBER
+    password_hash: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class Charge(BaseModel):
+    """What the card issuer should bill or refund. No card is charged here."""
+
+    id: str = Field(default_factory=lambda: uuid.uuid4().hex)
+    member_id: str
+    trip_id: str
+    description: str
+    amount: float  # positive: member owes; negative: refund
+    covered: float = 0.0  # paid for by the card benefit
+    currency: str = "USD"
     at: datetime = Field(default_factory=utcnow)
